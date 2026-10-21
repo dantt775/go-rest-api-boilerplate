@@ -17,8 +17,9 @@ import (
 )
 
 func run(ctx context.Context, w io.Writer, args []string) error {
-	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt)
-	defer cancel()
+	// 1. Este ctx escuta o Ctrl+C do teclado
+	httpCtx, httpCancel := signal.NotifyContext(ctx, os.Interrupt)
+	defer httpCancel()
 
 	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelDebug, // Set minimum log level
@@ -27,7 +28,7 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 	// 2. Build the logger instance
 	logger := slog.New(handler)
 
-	srv := server.NewServer(logger)
+	srv := server.NewServer(logger, httpCtx)
 	httpServer := &http.Server{
 		Addr:    net.JoinHostPort("localhost", "8080"),
 		Handler: srv,
@@ -44,14 +45,17 @@ func run(ctx context.Context, w io.Writer, args []string) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		<-ctx.Done()
+		<-httpCtx.Done()
+		log.Printf("Gracefully shutting down")
 		shutdownCtx := context.Background()
 		shutdownCtx, cancel := context.WithTimeout(shutdownCtx, 10*time.Second)
 		defer cancel()
+
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			fmt.Fprintf(os.Stderr, "error shutting down http server: %s\n", err)
 		}
 	}()
+
 	wg.Wait()
 
 	return nil
